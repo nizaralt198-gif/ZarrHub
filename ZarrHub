@@ -1,0 +1,694 @@
+-- ZarrHub with Joystick Fly Controls & ShiftLock
+-- Delta Mobile Compatible
+
+-- Services
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local ContextActionService = game:GetService("ContextActionService")
+
+-- Player
+local plr = Players.LocalPlayer
+local char = plr.Character or plr.CharacterAdded:Wait()
+local hum = char:WaitForChild("Humanoid")
+local root = char:WaitForChild("HumanoidRootPart")
+local camera = Workspace.CurrentCamera
+
+-- Settings
+local InfiniteJump = false
+local FlyMode = false
+local NoClip = false
+local SpeedBoost = false
+local ShiftLock = false
+local Gui = nil
+local ToggleBtn = nil
+local FlyJoystick = nil
+local FlySpeed = 50
+local OriginalCameraType = nil
+
+-- Create Splash Screen
+function CreateSplashScreen()
+    local SplashScreen = Instance.new("ScreenGui")
+    SplashScreen.Name = "ZarrHubSplash"
+    SplashScreen.Parent = plr.PlayerGui
+    SplashScreen.Enabled = true
+    
+    local Background = Instance.new("Frame")
+    Background.Name = "Background"
+    Background.Size = UDim2.new(1, 0, 1, 0)
+    Background.BackgroundColor3 = Color3.new(0, 0, 0)
+    Background.Parent = SplashScreen
+    
+    local MainText = Instance.new("TextLabel")
+    MainText.Text = "ZarrHub"
+    MainText.Size = UDim2.new(1, 0, 0, 100)
+    MainText.Position = UDim2.new(0, 0, 0.4, 0)
+    MainText.BackgroundTransparency = 1
+    MainText.TextColor3 = Color3.fromRGB(255, 0, 0)
+    MainText.Font = Enum.Font.GothamBlack
+    MainText.TextSize = 60
+    MainText.TextStrokeColor3 = Color3.new(1, 1, 1)
+    MainText.Parent = Background
+    
+    local SubText = Instance.new("TextLabel")
+    SubText.Text = "Now with ShiftLock! 🔒"
+    SubText.Size = UDim2.new(1, 0, 0, 50)
+    SubText.Position = UDim2.new(0, 0, 0.5, 0)
+    SubText.BackgroundTransparency = 1
+    SubText.TextColor3 = Color3.fromRGB(0, 255, 255)
+    SubText.Font = Enum.Font.GothamBold
+    SubText.TextSize = 30
+    SubText.Parent = Background
+    
+    wait(2)
+    
+    local fade = TweenService:Create(Background, TweenInfo.new(0.5), {
+        BackgroundTransparency = 1
+    })
+    fade:Play()
+    wait(0.5)
+    SplashScreen:Destroy()
+end
+
+-- ShiftLock System
+function EnableShiftLock()
+    if ShiftLock then return end
+    
+    ShiftLock = true
+    OriginalCameraType = camera.CameraType
+    
+    -- Change camera to follow mode for better control
+    camera.CameraType = Enum.CameraType.Scriptable
+    
+    -- Create shiftlock indicator
+    local shiftlockIndicator = Instance.new("ScreenGui")
+    shiftlockIndicator.Name = "ShiftLockIndicator"
+    shiftlockIndicator.Parent = plr.PlayerGui
+    shiftlockIndicator.Enabled = true
+    
+    local indicator = Instance.new("TextLabel")
+    indicator.Text = "🔒 SHIFTLOCK ACTIVE"
+    indicator.Size = UDim2.new(0, 200, 0, 40)
+    indicator.Position = UDim2.new(1, -210, 1, -50)
+    indicator.BackgroundColor3 = Color3.fromRGB(0, 100, 255)
+    indicator.BackgroundTransparency = 0.7
+    indicator.TextColor3 = Color3.new(1, 1, 1)
+    indicator.Font = Enum.Font.GothamBold
+    indicator.TextSize = 14
+    indicator.TextStrokeTransparency = 0
+    indicator.Parent = shiftlockIndicator
+    
+    -- Mouse lock function
+    local function updateCamera()
+        if not ShiftLock or not char or not hum or hum.Health <= 0 then
+            return
+        end
+        
+        local mouse = plr:GetMouse()
+        local targetPosition = root.Position + Vector3.new(0, 3, 0)
+        
+        -- Calculate camera position based on mouse
+        local offset = Vector3.new(0, 0, 10)
+        local lookVector = Vector3.new(mouse.Hit.X - targetPosition.X, 0, mouse.Hit.Z - targetPosition.Z).unit
+        
+        if lookVector.Magnitude > 0 then
+            local cameraPosition = targetPosition - (lookVector * 10) + Vector3.new(0, 3, 0)
+            camera.CFrame = CFrame.new(cameraPosition, targetPosition)
+        end
+    end
+    
+    -- Update camera on mouse move
+    local mouseMoveConnection
+    mouseMoveConnection = UserInputService.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement and ShiftLock then
+            updateCamera()
+        end
+    end)
+    
+    -- Keep character facing camera direction when moving
+    local movementConnection
+    movementConnection = RunService.Heartbeat:Connect(function()
+        if ShiftLock and root then
+            local mouse = plr:GetMouse()
+            local lookVector = Vector3.new(mouse.Hit.X - root.Position.X, 0, mouse.Hit.Z - root.Position.Z)
+            
+            if lookVector.Magnitude > 0 then
+                root.CFrame = CFrame.new(root.Position, root.Position + lookVector)
+            end
+        end
+    end)
+    
+    -- Cleanup function
+    shiftlockIndicator.Destroying:Connect(function()
+        ShiftLock = false
+        camera.CameraType = OriginalCameraType or Enum.CameraType.Custom
+        if mouseMoveConnection then
+            mouseMoveConnection:Disconnect()
+        end
+        if movementConnection then
+            movementConnection:Disconnect()
+        end
+    end)
+    
+    return shiftlockIndicator
+end
+
+function DisableShiftLock()
+    ShiftLock = false
+    camera.CameraType = OriginalCameraType or Enum.CameraType.Custom
+    
+    -- Remove indicator
+    local indicator = plr.PlayerGui:FindFirstChild("ShiftLockIndicator")
+    if indicator then
+        indicator:Destroy()
+    end
+end
+
+-- Create Joystick for Fly Controls
+function CreateFlyJoystick()
+    if FlyJoystick then FlyJoystick:Destroy() end
+    
+    FlyJoystick = Instance.new("ScreenGui")
+    FlyJoystick.Name = "FlyJoystick"
+    FlyJoystick.Parent = plr.PlayerGui
+    FlyJoystick.Enabled = false
+    
+    -- Main Joystick Base
+    local JoystickBase = Instance.new("Frame")
+    JoystickBase.Name = "JoystickBase"
+    JoystickBase.Size = UDim2.new(0, 200, 0, 200)
+    JoystickBase.Position = UDim2.new(0, 50, 0.7, -100)
+    JoystickBase.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+    JoystickBase.BackgroundTransparency = 0.5
+    JoystickBase.Active = true
+    JoystickBase.Draggable = true
+    JoystickBase.Parent = FlyJoystick
+    
+    -- Joystick Handle
+    local JoystickHandle = Instance.new("Frame")
+    JoystickHandle.Name = "JoystickHandle"
+    JoystickHandle.Size = UDim2.new(0, 80, 0, 80)
+    JoystickHandle.Position = UDim2.new(0.5, -40, 0.5, -40)
+    JoystickHandle.BackgroundColor3 = Color3.fromRGB(0, 180, 100)
+    JoystickHandle.BackgroundTransparency = 0.3
+    JoystickHandle.Parent = JoystickBase
+    
+    -- Make round corners
+    local corner1 = Instance.new("UICorner")
+    corner1.CornerRadius = UDim.new(1, 0)
+    corner1.Parent = JoystickBase
+    
+    local corner2 = Instance.new("UICorner")
+    corner2.CornerRadius = UDim.new(1, 0)
+    corner2.Parent = JoystickHandle
+    
+    -- Up/Down Controls
+    local UpDownFrame = Instance.new("Frame")
+    UpDownFrame.Name = "UpDownFrame"
+    UpDownFrame.Size = UDim2.new(0, 100, 0, 200)
+    UpDownFrame.Position = UDim2.new(0.8, 20, 0.7, -100)
+    UpDownFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+    UpDownFrame.BackgroundTransparency = 0.5
+    UpDownFrame.Active = true
+    UpDownFrame.Draggable = true
+    UpDownFrame.Parent = FlyJoystick
+    
+    -- Up Button
+    local UpBtn = Instance.new("TextButton")
+    UpBtn.Text = "🔼"
+    UpBtn.Size = UDim2.new(1, 0, 0, 80)
+    UpBtn.Position = UDim2.new(0, 0, 0, 10)
+    UpBtn.BackgroundColor3 = Color3.fromRGB(255, 100, 0)
+    UpBtn.TextColor3 = Color3.new(1, 1, 1)
+    UpBtn.Font = Enum.Font.GothamBold
+    UpBtn.TextSize = 30
+    UpBtn.Parent = UpDownFrame
+    
+    -- Down Button
+    local DownBtn = Instance.new("TextButton")
+    DownBtn.Text = "🔽"
+    DownBtn.Size = UDim2.new(1, 0, 0, 80)
+    DownBtn.Position = UDim2.new(0, 0, 0, 110)
+    DownBtn.BackgroundColor3 = Color3.fromRGB(255, 100, 0)
+    DownBtn.TextColor3 = Color3.new(1, 1, 1)
+    DownBtn.Font = Enum.Font.GothamBold
+    DownBtn.TextSize = 30
+    DownBtn.Parent = UpDownFrame
+    
+    -- Speed Control
+    local SpeedFrame = Instance.new("Frame")
+    SpeedFrame.Name = "SpeedFrame"
+    SpeedFrame.Size = UDim2.new(0, 120, 0, 60)
+    SpeedFrame.Position = UDim2.new(0.5, -60, 0.9, -30)
+    SpeedFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+    SpeedFrame.BackgroundTransparency = 0.5
+    SpeedFrame.Parent = FlyJoystick
+    
+    local SpeedLabel = Instance.new("TextLabel")
+    SpeedLabel.Text = "Speed: " .. FlySpeed
+    SpeedLabel.Size = UDim2.new(1, 0, 0.5, 0)
+    SpeedLabel.BackgroundTransparency = 1
+    SpeedLabel.TextColor3 = Color3.new(1, 1, 1)
+    SpeedLabel.Font = Enum.Font.GothamBold
+    SpeedLabel.TextSize = 16
+    SpeedLabel.Parent = SpeedFrame
+    
+    local SpeedUpBtn = Instance.new("TextButton")
+    SpeedUpBtn.Text = "+"
+    SpeedUpBtn.Size = UDim2.new(0.3, 0, 0.5, 0)
+    SpeedUpBtn.Position = UDim2.new(0.35, 0, 0.5, 0)
+    SpeedUpBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 100)
+    SpeedUpBtn.TextColor3 = Color3.new(1, 1, 1)
+    SpeedUpBtn.Font = Enum.Font.GothamBold
+    SpeedUpBtn.TextSize = 20
+    SpeedUpBtn.Parent = SpeedFrame
+    
+    local SpeedDownBtn = Instance.new("TextButton")
+    SpeedDownBtn.Text = "-"
+    SpeedDownBtn.Size = UDim2.new(0.3, 0, 0.5, 0)
+    SpeedDownBtn.Position = UDim2.new(0.65, 0, 0.5, 0)
+    SpeedDownBtn.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+    SpeedDownBtn.TextColor3 = Color3.new(1, 1, 1)
+    SpeedDownBtn.Font = Enum.Font.GothamBold
+    SpeedDownBtn.TextSize = 20
+    SpeedDownBtn.Parent = SpeedFrame
+    
+    -- Stop Fly Button
+    local StopBtn = Instance.new("TextButton")
+    StopBtn.Text = "⏹️ STOP FLY"
+    StopBtn.Size = UDim2.new(0, 150, 0, 50)
+    StopBtn.Position = UDim2.new(0.5, -75, 0.95, -25)
+    StopBtn.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+    StopBtn.TextColor3 = Color3.new(1, 1, 1)
+    StopBtn.Font = Enum.Font.GothamBold
+    StopBtn.TextSize = 16
+    StopBtn.Parent = FlyJoystick
+    
+    -- Fly control variables
+    local joystickActive = false
+    local joystickPosition = Vector2.new(0, 0)
+    local flyDirection = Vector3.new(0, 0, 0)
+    local flyConnection = nil
+    
+    -- Update fly movement with shiftlock support
+    local function UpdateFlyMovement()
+        if flyConnection then
+            flyConnection:Disconnect()
+        end
+        
+        flyConnection = RunService.Heartbeat:Connect(function()
+            if FlyMode and root then
+                local moveVector = Vector3.new(0, 0, 0)
+                
+                if ShiftLock then
+                    -- ShiftLock mode: Use camera orientation
+                    local cameraCFrame = camera.CFrame
+                    local forwardVector = cameraCFrame.LookVector
+                    local rightVector = cameraCFrame.RightVector
+                    
+                    -- Joystick movement
+                    if joystickPosition.Magnitude > 0.1 then
+                        local forwardAmount = joystickPosition.Y * FlySpeed
+                        local rightAmount = joystickPosition.X * FlySpeed
+                        
+                        moveVector = moveVector + (forwardVector * forwardAmount)
+                        moveVector = moveVector + (rightVector * rightAmount)
+                    end
+                else
+                    -- Normal mode: Use character orientation
+                    local lookVector = root.CFrame.LookVector
+                    local rightVector = root.CFrame.RightVector
+                    
+                    -- Joystick movement
+                    if joystickPosition.Magnitude > 0.1 then
+                        local forwardAmount = joystickPosition.Y * FlySpeed
+                        local rightAmount = joystickPosition.X * FlySpeed
+                        
+                        moveVector = moveVector + (lookVector * forwardAmount)
+                        moveVector = moveVector + (rightVector * rightAmount)
+                    end
+                end
+                
+                -- Up/Down movement
+                moveVector = moveVector + Vector3.new(0, flyDirection.Y * FlySpeed, 0)
+                
+                -- Apply velocity
+                root.Velocity = moveVector
+            end
+        end)
+    end
+    
+    -- Joystick Touch Input
+    local function UpdateJoystick(input)
+        local touchPos = Vector2.new(input.Position.X, input.Position.Y)
+        local joystickPos = Vector2.new(
+            JoystickBase.AbsolutePosition.X + JoystickBase.AbsoluteSize.X/2,
+            JoystickBase.AbsolutePosition.Y + JoystickBase.AbsoluteSize.Y/2
+        )
+        
+        local delta = touchPos - joystickPos
+        local maxDistance = JoystickBase.AbsoluteSize.X/2 - JoystickHandle.AbsoluteSize.X/2
+        
+        local distance = math.min(delta.Magnitude, maxDistance)
+        local direction = delta.Unit
+        
+        joystickPosition = direction * (distance / maxDistance)
+        
+        -- Update handle position
+        local newPos = UDim2.new(
+            0.5, (direction.X * distance) - JoystickHandle.AbsoluteSize.X/2,
+            0.5, (direction.Y * distance) - JoystickHandle.AbsoluteSize.Y/2
+        )
+        
+        JoystickHandle.Position = newPos
+        
+        UpdateFlyMovement()
+    end
+    
+    -- Joystick Input Events
+    JoystickBase.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch then
+            joystickActive = true
+            UpdateJoystick(input)
+        end
+    end)
+    
+    JoystickBase.InputChanged:Connect(function(input)
+        if joystickActive and input.UserInputType == Enum.UserInputType.Touch then
+            UpdateJoystick(input)
+        end
+    end)
+    
+    JoystickBase.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch then
+            joystickActive = false
+            joystickPosition = Vector2.new(0, 0)
+            
+            -- Reset handle position
+            JoystickHandle.Position = UDim2.new(0.5, -40, 0.5, -40)
+            
+            UpdateFlyMovement()
+        end
+    end)
+    
+    -- Up/Down Button Events
+    local upPressed = false
+    local downPressed = false
+    
+    UpBtn.MouseButton1Down:Connect(function()
+        upPressed = true
+        flyDirection = Vector3.new(flyDirection.X, 1, flyDirection.Z)
+        UpdateFlyMovement()
+    end)
+    
+    UpBtn.MouseButton1Up:Connect(function()
+        upPressed = false
+        if not downPressed then
+            flyDirection = Vector3.new(flyDirection.X, 0, flyDirection.Z)
+            UpdateFlyMovement()
+        end
+    end)
+    
+    DownBtn.MouseButton1Down:Connect(function()
+        downPressed = true
+        flyDirection = Vector3.new(flyDirection.X, -1, flyDirection.Z)
+        UpdateFlyMovement()
+    end)
+    
+    DownBtn.MouseButton1Up:Connect(function()
+        downPressed = false
+        if not upPressed then
+            flyDirection = Vector3.new(flyDirection.X, 0, flyDirection.Z)
+            UpdateFlyMovement()
+        end
+    end)
+    
+    -- Speed Control Events
+    SpeedUpBtn.MouseButton1Click:Connect(function()
+        FlySpeed = math.min(FlySpeed + 10, 200)
+        SpeedLabel.Text = "Speed: " .. FlySpeed
+    end)
+    
+    SpeedDownBtn.MouseButton1Click:Connect(function()
+        FlySpeed = math.max(FlySpeed - 10, 10)
+        SpeedLabel.Text = "Speed: " .. FlySpeed
+    end)
+    
+    -- Stop Fly Event
+    StopBtn.MouseButton1Click:Connect(function()
+        joystickActive = false
+        joystickPosition = Vector2.new(0, 0)
+        flyDirection = Vector3.new(0, 0, 0)
+        
+        -- Reset joystick
+        JoystickHandle.Position = UDim2.new(0.5, -40, 0.5, -40)
+        
+        if flyConnection then
+            flyConnection:Disconnect()
+            flyConnection = nil
+        end
+        
+        FlyJoystick.Enabled = false
+        FlyMode = false
+        hum.PlatformStand = false
+        DisableShiftLock()
+    end)
+    
+    return FlyJoystick
+end
+
+-- Create Simple GUI
+function CreateGUI()
+    if Gui then Gui:Destroy() end
+    
+    Gui = Instance.new("ScreenGui")
+    Gui.Name = "ZarrHub"
+    Gui.Parent = plr.PlayerGui
+    Gui.Enabled = true
+    
+    local Main = Instance.new("Frame")
+    Main.Name = "Main"
+    Main.Size = UDim2.new(0, 250, 0, 300)
+    Main.Position = UDim2.new(0.5, -125, 0.5, -150)
+    Main.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+    Main.Active = true
+    Main.Draggable = true
+    Main.Parent = Gui
+    
+    local Title = Instance.new("TextLabel")
+    Title.Text = "🔥 ZarrHub v2.0"
+    Title.Size = UDim2.new(1, 0, 0, 40)
+    Title.BackgroundColor3 = Color3.fromRGB(50, 0, 100)
+    Title.TextColor3 = Color3.new(1, 1, 1)
+    Title.Font = Enum.Font.GothamBold
+    Title.TextSize = 18
+    Title.Parent = Main
+    
+    local Status = Instance.new("TextLabel")
+    Status.Text = "✅ Ready"
+    Status.Position = UDim2.new(0, 10, 0, 50)
+    Status.Size = UDim2.new(1, -20, 0, 30)
+    Status.BackgroundTransparency = 1
+    Status.TextColor3 = Color3.fromRGB(0, 255, 0)
+    Status.Font = Enum.Font.Gotham
+    Status.TextSize = 14
+    Status.TextXAlignment = Enum.TextXAlignment.Left
+    Status.Parent = Main
+    
+    local CloseBtn = Instance.new("TextButton")
+    CloseBtn.Text = "X"
+    CloseBtn.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+    CloseBtn.Position = UDim2.new(1, -35, 0, 5)
+    CloseBtn.Size = UDim2.new(0, 30, 0, 30)
+    CloseBtn.TextColor3 = Color3.new(1, 1, 1)
+    CloseBtn.Font = Enum.Font.GothamBold
+    CloseBtn.TextSize = 16
+    CloseBtn.Parent = Title
+    
+    CloseBtn.MouseButton1Click:Connect(function()
+        Gui.Enabled = false
+        if FlyJoystick then
+            FlyJoystick.Enabled = false
+        end
+        DisableShiftLock()
+    end)
+    
+    local buttons = {
+        {"🔁 Inf Jump", Color3.fromRGB(0, 120, 255), 10, 90, 110, 40, function()
+            InfiniteJump = not InfiniteJump
+            Status.Text = InfiniteJump and "✅ Inf Jump ON" or "❌ Inf Jump OFF"
+            Status.TextColor3 = InfiniteJump and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 50, 50)
+        end},
+        
+        {"✈️ Fly", Color3.fromRGB(0, 180, 100), 130, 90, 110, 40, function()
+            if FlyMode then
+                FlyMode = false
+                Status.Text = "❌ Fly OFF"
+                Status.TextColor3 = Color3.fromRGB(255, 50, 50)
+                hum.PlatformStand = false
+                if FlyJoystick then
+                    FlyJoystick.Enabled = false
+                end
+                DisableShiftLock()
+            else
+                FlyMode = true
+                Status.Text = "✅ Fly ON"
+                Status.TextColor3 = Color3.fromRGB(0, 255, 0)
+                hum.PlatformStand = true
+                if not FlyJoystick then
+                    CreateFlyJoystick()
+                end
+                FlyJoystick.Enabled = true
+                EnableShiftLock() -- Auto-enable shiftlock when flying
+            end
+        end},
+        
+        {"👻 NoClip", Color3.fromRGB(100, 0, 200), 10, 140, 110, 40, function()
+            NoClip = not NoClip
+            Status.Text = NoClip and "✅ NoClip ON" or "❌ NoClip OFF"
+            Status.TextColor3 = NoClip and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 50, 50)
+        end},
+        
+        {"⚡ Speed", Color3.fromRGB(255, 100, 0), 130, 140, 110, 40, function()
+            SpeedBoost = not SpeedBoost
+            hum.WalkSpeed = SpeedBoost and 100 or 16
+            Status.Text = SpeedBoost and "✅ Speed 100" or "❌ Speed 16"
+            Status.TextColor3 = SpeedBoost and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 50, 50)
+        end},
+        
+        {"🔒 ShiftLock", Color3.fromRGB(0, 100, 255), 10, 190, 110, 40, function()
+            if ShiftLock then
+                DisableShiftLock()
+                Status.Text = "❌ ShiftLock OFF"
+                Status.TextColor3 = Color3.fromRGB(255, 50, 50)
+            else
+                EnableShiftLock()
+                Status.Text = "✅ ShiftLock ON"
+                Status.TextColor3 = Color3.fromRGB(0, 255, 0)
+            end
+        end},
+        
+        {"Close", Color3.fromRGB(255, 50, 50), 10, 240, 230, 40, function()
+            Gui.Enabled = false
+            if FlyJoystick then
+                FlyJoystick.Enabled = false
+            end
+            DisableShiftLock()
+            Status.Text = "⏸️ Closed"
+            Status.TextColor3 = Color3.fromRGB(255, 255, 0)
+        end}
+    }
+    
+    for _, btn in pairs(buttons) do
+        local Button = Instance.new("TextButton")
+        Button.Text = btn[1]
+        Button.BackgroundColor3 = btn[2]
+        Button.Position = UDim2.new(0, btn[3], 0, btn[4])
+        Button.Size = UDim2.new(0, btn[5], 0, btn[6])
+        Button.TextColor3 = Color3.new(1, 1, 1)
+        Button.Font = Enum.Font.GothamBold
+        Button.TextSize = 14
+        Button.Parent = Main
+        
+        Button.MouseButton1Click:Connect(btn[7])
+    end
+    
+    return Gui, Status
+end
+
+-- Create Toggle Button
+function CreateToggle()
+    if ToggleBtn then ToggleBtn:Destroy() end
+    
+    ToggleBtn = Instance.new("ScreenGui")
+    ToggleBtn.Name = "Toggle"
+    ToggleBtn.Parent = plr.PlayerGui
+    
+    local btn = Instance.new("TextButton")
+    btn.Text = "🔥"
+    btn.BackgroundColor3 = Color3.fromRGB(50, 0, 100)
+    btn.TextColor3 = Color3.new(1, 1, 1)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 18
+    btn.Size = UDim2.new(0, 60, 0, 60)
+    btn.Position = UDim2.new(0, 20, 0.5, -30)
+    btn.Parent = ToggleBtn
+    btn.Active = true
+    btn.Draggable = true
+    
+    btn.MouseButton1Click:Connect(function()
+        if Gui then
+            Gui.Enabled = not Gui.Enabled
+        else
+            CreateGUI()
+        end
+    end)
+end
+
+-- INFINITE JUMP
+UserInputService.JumpRequest:Connect(function()
+    if InfiniteJump and hum then
+        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+    end
+end)
+
+-- NO CLIP
+RunService.Stepped:Connect(function()
+    if NoClip and char then
+        for _, part in pairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = false
+            end
+        end
+    end
+end)
+
+-- Character reconnection
+plr.CharacterAdded:Connect(function(newChar)
+    char = newChar
+    hum = char:WaitForChild("Humanoid")
+    root = char:WaitForChild("HumanoidRootPart")
+    
+    -- Reapply settings
+    if SpeedBoost then
+        hum.WalkSpeed = 100
+    end
+end)
+
+-- Initialize
+CreateSplashScreen()
+wait(2.5)
+CreateToggle()
+CreateGUI()
+
+print("========================================")
+print("🔥 ZarrHub v2.0 Loaded!")
+print("========================================")
+print("FEATURES:")
+print("• Fly with Joystick Controls")
+print("• ShiftLock Camera System 🔒")
+print("• Infinite Jump")
+print("• NoClip Mode")
+print("• Speed Boost")
+print("========================================")
+print("FLY CONTROLS:")
+print("• Drag joystick - Move forward/backward/left/right")
+print("• 🔼 Button - Fly up")
+print("• 🔽 Button - Fly down")
+print("• +/- Buttons - Adjust speed")
+print("• ⏹️ Button - Stop flying")
+print("• ShiftLock auto-enables when flying")
+print("========================================")
+
+-- Cleanup on script end
+game:GetService("UserInputService").WindowFocused:Connect(function()
+    if ShiftLock then
+        DisableShiftLock()
+    end
+end)
+
+while true do
+    wait(1)
+end
